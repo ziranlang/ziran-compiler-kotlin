@@ -2,6 +2,7 @@
  * Kotlin compiler, JVM or source text is required to execute the image. */
 #include "parser.h"
 #include "../../shared/jvm/jvm.h"
+#include "../../shared/jvm/source_import.h"
 #include "../../../platform/files.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -137,6 +138,7 @@ typedef struct {
   /* Generated identifiers and bundled files declared with zxImage. */
   Binding *images;
   Text package_name;
+  Frontend *frontend;
   Binding *android_receivers, *android_services, *android_activities,
       *intent_data_classes, *enum_classes;
   Text android_application, android_application_name;
@@ -6902,6 +6904,7 @@ static Text kotlin_body(Parser *p) {
       continue;
     }
     if (take(p, "import")) {
+      size_t position = p->start;
       Parser look = *p;
       int uri = take(&look, "java") && take(&look, ".") && take(&look, "net") &&
                 take(&look, ".") && take(&look, "URI") && !at(&look, ".");
@@ -6945,6 +6948,17 @@ static Text kotlin_body(Parser *p) {
         p->material_star = 1;
       }
       associate(p, &p->type_imports, alias ? alias : symbol, path);
+      if (strcmp(symbol, "*") && !(p->collecting && p->file_id)) {
+        Text file =
+            jvm_java_path(p->src, *p->package_name ? p->package_name : NULL, path);
+        HostFileInfo status;
+        if (file && !host_stat(file, 1, &status) && status.kind == HOST_FILE) {
+          jvm_check_package(p->frontend, p->src, file, path, position);
+          body = fmt(p, "%simport {%s%s%s} from \"%s\";\n", body, symbol,
+                     alias ? " as " : "", alias ? alias : "", relative_image(p, file));
+          continue;
+        }
+      }
       if (random) {
         p->random_import = alias ? alias : symbol;
       } else if (uri) {
@@ -7447,7 +7461,8 @@ static Node *kotlin_tree(Parser *p, Text body) {
     body = fmt(p, "%s%s", character_predicate(p, "isDigit", 4), body);
   }
   Text text = fmt(
-      p, "import { print as $println } from \"ziran\";\n"
+      p,
+      "import { print as $println } from \"ziran\";\n"
       "function $kString(x:any):string{"
       "if(!Array.isArray(x)||x.$kotlinList!==true)return String(x);"
       "let result='[';for(let i=0;i<x.length;i++){if(i)result+=', ';"
@@ -7543,7 +7558,7 @@ Node *kotlin_parse(Frontend *frontend, Source *source) {
   if (entry) {
     return entry;
   }
-  Parser state = {.src = source, .collecting = 1};
+  Parser state = {.src = source, .frontend = frontend, .collecting = 1};
   Text body = kotlin_body(&state);
   /* Resolve calls to later functions with the same declaration facts used
    * for a package. Recheck composition and suspension scopes on this pass. */
@@ -7551,6 +7566,7 @@ Node *kotlin_parse(Frontend *frontend, Source *source) {
       state.extension_getters || state.extensions || state.data_fields ||
       state.properties || state.property_keys || state.check_any_members) {
     state = (Parser){.src = source,
+                     .frontend = frontend,
                      .composables = state.composables,
                      .getters = state.getters,
                      .suspending = state.suspending,

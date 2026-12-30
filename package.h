@@ -82,7 +82,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
   size_t count = extra + 1;
   KotlinFile *files = source_alloc(entry->arena, count * sizeof *files);
   files[0].source = entry;
-  Parser shared = {0};
+  Parser shared = {.frontend = f};
   Text package = NULL;
   for (size_t i = 0; i < count; i++) {
     KotlinFile *file = &files[i];
