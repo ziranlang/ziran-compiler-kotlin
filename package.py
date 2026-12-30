@@ -6,6 +6,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 COMPILER = ROOT.parents[1]
 NAME = "kotlin"
+DISPLAY_NAME = "Kotlin"
+SOURCE_ENDINGS = (".kt", ".kts")
+MULTI_FILE = True
 CORE_CONTRACT = 2
 MAKE_PREFIX = "KOTLIN_FRONTEND"
 ARCHIVE = "libziran-kotlin.a"
