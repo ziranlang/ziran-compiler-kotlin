@@ -11,7 +11,7 @@ CASES = ROOT / 'src/compiler/frontends/kotlin/tests/sdk/kotlin_package'
 ENV = dict(os.environ, ZIRAN_ROOT=str(ROOT))
 
 
-def check(sources, *, expected=None, diagnostic=None):
+def check(sources, *, expected=None, diagnostic=None, literal=False):
     orders = (sources, sources[::-1]) if len(sources) > 1 else (sources,)
     for order in orders:
         label = ', '.join(path.name for path in order)
@@ -28,6 +28,8 @@ def check(sources, *, expected=None, diagnostic=None):
                 continue
             if result.returncode:
                 raise SystemExit(f'{label}: compilation failed ({result.returncode})\n{messages}')
+            if literal and image.stat().st_size >= 1024:
+                raise SystemExit(f'{label}: literal output linked unused helpers')
             run = subprocess.run([ROOT / 'build/ziran-run', image], cwd=ROOT, env=ENV,
                                  stdout=subprocess.PIPE, text=True, check=True, timeout=60)
             if run.stdout != expected:
@@ -39,6 +41,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('sleep', nargs='?', type=Path)
     args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix='kotlin-print-') as directory:
+        source = Path(directory) / 'Main.kt'
+        source.write_text('fun main() { /* literal */ println("Olá 九"); }\n')
+        check([source], expected='Olá 九\n', literal=True)
+        source.write_text('fun main() { println("first"); println("${1 + 2}") }\n')
+        check([source], expected='first\n3\n')
+        script = Path(directory) / 'Main.kts'
+        script.write_text('println("")\n')
+        check([script], expected='\n', literal=True)
     sources = [CASES / 'Main.kt', CASES / 'Other.kt']
     check(sources, expected='14\n28\n31\n20\n')
     check([CASES / "First.kt", CASES / "Second.kt", CASES / "Parent.kt"],

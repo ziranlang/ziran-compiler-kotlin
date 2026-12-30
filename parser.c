@@ -7507,7 +7507,38 @@ static Node *kotlin_tree(Parser *p, Text body) {
   return source_parse(normalized, 0);
 }
 
+/* The complete program must be one main with a single literal call. No
+ * declarations can shadow println or introduce initialization side effects. */
+static Node *literal_entry(Source *source) {
+  Parser p = {.src = source};
+  next(&p);
+  if (!take(&p, "fun") || !take(&p, "main") || !take(&p, "(") || !take(&p, ")") ||
+      !take(&p, "{")) {
+    return NULL;
+  }
+  size_t at = p.start;
+  if (!take(&p, "println") || !take(&p, "(") || *p.token != '"' ||
+      !strncmp(p.token, "\"\"\"", 3) || strpbrk(p.token, "\\$\r\n")) {
+    return NULL;
+  }
+  Text literal = next(&p);
+  if (!take(&p, ")")) {
+    return NULL;
+  }
+  take(&p, ";");
+  if (!take(&p, "}") || p.start != source->length) {
+    return NULL;
+  }
+  size_t length = strlen(literal) - 2;
+  return source_print_line(source, at, source_text(source->arena, literal + 1, length),
+                           length);
+}
+
 Node *kotlin_parse(Frontend *frontend, Source *source) {
+  Node *entry = literal_entry(source);
+  if (entry) {
+    return entry;
+  }
   Parser state = {.src = source, .collecting = 1};
   Text body = kotlin_body(&state);
   /* Resolve calls to later functions with the same declaration facts used
