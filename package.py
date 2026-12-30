@@ -13,7 +13,7 @@ UNITS = ("parser.c", "script.c")
 GUEST_SOURCES = ()
 EXPORTS = ("kotlin_language", "kotlin_package_parse", "kotlin_parse")
 REQUIRES = ("typescript",)
-PORTABLE_REQUIRES = REQUIRES + ("c99",)
+PORTABLE_REQUIRES = REQUIRES
 RECORD_PROVIDERS = (
     COMPILER / "shared/jvm/library_records.py",
 )
