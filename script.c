@@ -44,4 +44,11 @@ static Node *parse(Frontend *frontend, Source *source, const char **files, size_
              : kotlin_parse(frontend, source);
 }
 
-const Language kotlin_language = {.parse = parse};
+/* Activity results use promises, regional zone rules use Intl, and class
+ * tests and coroutine closures use Object and Function prototypes. */
+static const char *const kotlin_libraries[] = {"javascript/regexp", "javascript/json",
+                                               "javascript/promise", "javascript/intl",
+                                               NULL};
+
+const Language kotlin_language = {
+    .parse = parse, .libraries = kotlin_libraries, .prototype_methods = 1};

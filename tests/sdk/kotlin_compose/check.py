@@ -121,6 +121,8 @@ with tempfile.TemporaryDirectory() as directory:
     for name in ['window', 'document', 'navigator']:
         invalid.write_text(f'fun main() {{ println({name}) }}\n')
         run(COMPILER, 'check', invalid, diagnostic=name)
+        invalid.write_text(f'fun main() {{ val {name} = 7; println({name}) }}\n')
+        run(COMPILER, 'check', invalid)
     selectors = (HERE / 'InvalidRows.kt').read_text()
     for replace, valid in [('remember { it }', 'it'), ('remember { "alarm" }', '"alarm"')]:
         invalid.write_text(selectors.replace(replace, valid))

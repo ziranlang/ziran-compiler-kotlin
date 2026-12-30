@@ -7495,7 +7495,15 @@ static Node *kotlin_tree(Parser *p, Text body) {
              : "",
       body);
   Source *normalized = source_alloc(source->arena, sizeof *normalized);
-  *normalized = (Source){source->path, text, strlen(text), source->arena};
+  /* An unsupported Android member must not resolve to a browser global. */
+  static const char *const browser_globals[] = {
+      "window", "document", "history", "location",   "close",     "self", "top",
+      "parent", "frames",   "origin",  "navigation", "navigator", NULL};
+  *normalized = (Source){.path = source->path,
+                         .text = text,
+                         .length = strlen(text),
+                         .arena = source->arena,
+                         .excluded_globals = browser_globals};
   return source_parse(normalized, 0);
 }
 
