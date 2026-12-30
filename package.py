@@ -13,6 +13,9 @@ UNITS = ("parser.c", "script.c")
 GUEST_SOURCES = ()
 EXPORTS = ("kotlin_language", "kotlin_package_parse", "kotlin_parse")
 REQUIRES = ("typescript",)
+RECORD_PROVIDERS = (
+    COMPILER / "shared/jvm/library_records.py",
+)
 FIXTURES = (
     ("kotlin-shared-jvm", "tests/SharedJvm.kt",
      lambda p, o: "true\n2024-03-01\nwaozi.xyz\nandroid.view.View$MeasureSpec\n3\n"),
