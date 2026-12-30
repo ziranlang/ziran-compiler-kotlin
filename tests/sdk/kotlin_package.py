@@ -45,11 +45,14 @@ def main():
         source = Path(directory) / 'Main.kt'
         source.write_text('fun main() { /* literal */ println("Olá 九"); }\n')
         check([source], expected='Olá 九\n', literal=True)
+        check([CASES.parents[1] / 'Lines.kt'], expected='first\n\nraw\\n\n九\nfirst\n', literal=True)
         source.write_text('fun main() { println("first"); println("${1 + 2}") }\n')
         check([source], expected='first\n3\n')
         script = Path(directory) / 'Main.kts'
         script.write_text('println("")\n')
         check([script], expected='\n', literal=True)
+        script.write_text('println("one")\nprintln("two")\n')
+        check([script], expected='one\ntwo\n', literal=True)
     sources = [CASES / 'Main.kt', CASES / 'Other.kt']
     check(sources, expected='14\n28\n31\n20\n')
     check([CASES / "First.kt", CASES / "Second.kt", CASES / "Parent.kt"],

@@ -7507,7 +7507,7 @@ static Node *kotlin_tree(Parser *p, Text body) {
   return source_parse(normalized, 0);
 }
 
-/* The complete program must be one main with a single literal call. No
+/* The complete program must be one main with only literal calls. No
  * declarations can shadow println or introduce initialization side effects. */
 static Node *literal_entry(Source *source) {
   Parser p = {.src = source};
@@ -7516,22 +7516,26 @@ static Node *literal_entry(Source *source) {
       !take(&p, "{")) {
     return NULL;
   }
-  size_t at = p.start;
-  if (!take(&p, "println") || !take(&p, "(") || *p.token != '"' ||
-      !strncmp(p.token, "\"\"\"", 3) || strpbrk(p.token, "\\$\r\n")) {
-    return NULL;
+  PrintProgram program = {0};
+  while (at(&p, "println")) {
+    size_t start = p.start;
+    next(&p);
+    if (!take(&p, "(") || *p.token != '"' || strpbrk(p.token, "$\r")) {
+      return NULL;
+    }
+    Text literal = next(&p);
+    size_t quote = !strncmp(literal, "\"\"\"", 3) ? 3 : 1;
+    if ((quote == 1 && strpbrk(literal, "\\\n")) || !take(&p, ")")) {
+      return NULL;
+    }
+    if (!at(&p, "}") && !take(&p, ";") && !p.newline) {
+      return NULL;
+    }
+    size_t length = strlen(literal) - 2 * quote;
+    source_append_print(&program, source, start,
+                        source_text(source->arena, literal + quote, length), length);
   }
-  Text literal = next(&p);
-  if (!take(&p, ")")) {
-    return NULL;
-  }
-  take(&p, ";");
-  if (!take(&p, "}") || p.start != source->length) {
-    return NULL;
-  }
-  size_t length = strlen(literal) - 2;
-  return source_print_line(source, at, source_text(source->arena, literal + 1, length),
-                           length);
+  return take(&p, "}") && p.start == source->length ? program.root : NULL;
 }
 
 Node *kotlin_parse(Frontend *frontend, Source *source) {

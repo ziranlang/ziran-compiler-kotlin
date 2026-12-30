@@ -18,6 +18,7 @@ RECORD_PROVIDERS = (
     COMPILER / "shared/jvm/library_records.py",
 )
 FIXTURES = (
+    ("kotlin-lines", "tests/Lines.kt", lambda p, o: "first\n\nraw\\n\n九\nfirst\n"),
     ("kotlin-shared-jvm", "tests/SharedJvm.kt",
      lambda p, o: "true\n2024-03-01\nwaozi.xyz\nandroid.view.View$MeasureSpec\n3\n"),
     ("kotlin-frontend", "tests/Division.kt",
