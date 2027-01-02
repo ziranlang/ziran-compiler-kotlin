@@ -35,10 +35,11 @@ static Text real_text(Parser *p, Text x, Numeric kind) {
 
 /* Resolve the same calls for imports and fully qualified kotlin.math names. */
 static Text math_call(Parser *p, Text n, Numeric *kind) {
-  static Text const names[] = {"abs",   "sqrt",  "sin",      "cos",  "tan",   "floor",
-                               "ceil",  "exp",   "min",      "max",  "log10", "log2",
-                               "sign",  "round", "asin",     "acos", "atan",  "atan2",
-                               "hypot", "ln",    "truncate", NULL};
+  static Text const names[] = {
+      "abs",  "sqrt",  "sin",   "cos",  "tan",      "floor", "ceil",  "exp",
+      "min",  "max",   "log10", "log2", "sign",     "round", "asin",  "acos",
+      "atan", "atan2", "hypot", "ln",   "truncate", "acosh", "asinh", "atanh",
+      "cbrt", "cosh",  "sinh",  "tanh", "expm1",    "ln1p",  "log",   NULL};
   if (!strcmp(n, "PI") || !strcmp(n, "E")) {
     *kind = FLOATING;
     return fmt(p, "Math.%s", n);
@@ -62,7 +63,23 @@ static Text math_call(Parser *p, Text n, Numeric *kind) {
     int integral = !strcmp(n, "abs") || !strcmp(n, "min") || !strcmp(n, "max");
     *kind = integral || first == SINGLE ? first : FLOATING;
     Text method = !strcmp(n, "ln") ? "log" : !strcmp(n, "truncate") ? "trunc" : n;
+    if (!strcmp(n, "ln1p")) {
+      method = "log1p";
+    }
     Text value = fmt(p, "Math.%s(%s)", method, args);
+    if (!strcmp(n, "log")) {
+      value = fmt(p,
+                  "((x:number,base:number)=>base<=0||base===1?NaN:Math.log(x)/"
+                  "Math.log(base))(%s)",
+                  args);
+    }
+    if (!strcmp(n, "atanh")) {
+      value = fmt(
+          p,
+          "((x:number)=>{const a=Math.abs(x);if(a<0.0001220703125)return "
+          "a>1.4901161193847656e-8?x+x*x*x/3:x;return Math.log((1+x)/(1-x))/2;})(%s)",
+          args);
+    }
     /* MathJVM.kt computes the quotient in Double before narrowing to Float. */
     if (!strcmp(n, "log2")) {
       value = fmt(p, "(Math.log(%s)/Math.log(2))", args);

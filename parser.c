@@ -1192,6 +1192,27 @@ static const char sequence_support[] =
     "it=input.iterator();while(it.hasNext()){const "
     "v=it.next();if(!seen.has(v)){seen.add(v);yield v;}}}return new "
     "$Sequence<any>(uniqueValues);}\n"
+    "runningFold(init:any,f:any):any{const src=this;return new "
+    "$Sequence<any>(function*(){let acc=init;yield acc;for(const v of "
+    "src){acc=f(acc,v);yield acc;}});}"
+    "take(n:number):any{const src=this;return new $Sequence<any>(function*(){let "
+    "left=n;"
+    "if(left===0)return;for(const v of src){yield v;if(--left===0)return;}});}"
+    "drop(n:number):any{const src=this;return new $Sequence<any>(function*(){let "
+    "skip=n;"
+    "for(const v of src){if(skip>0)skip--;else yield v;}});}"
+    "takeWhile(f:any):any{const src=this;return new $Sequence<any>(function*(){"
+    "for(const v of src){if(!f(v))return;yield v;}});}"
+    "dropWhile(f:any):any{const src=this;return new $Sequence<any>(function*(){let "
+    "skip=true;"
+    "for(const v of src){if(skip&&f(v))continue;skip=false;yield v;}});}"
+    "sortedWith(cmp:any):any{const src=this;return new $Sequence<any>(function*(){"
+    "for(const v of src.toList().sort(cmp))yield v;});}"
+    "includes(x:any):boolean{return this.indexOf(x)>=0;}"
+    "indexOf(x:any):number{let i=0;for(const v of this){if($kEquals(v,x))return "
+    "i;i++;}return -1;}"
+    "lastIndexOf(x:any):number{let i=0,last=-1;for(const v of "
+    "this){if($kEquals(v,x))last=i;i++;}return last;}"
     "join(separator:string):string{return this.toList().join(separator);}\n"
     "mapNotNull(op:any):any{return this.mapIndexedNotNull((i:number,x:any)=>op(x));}\n"
     "mapIndexedNotNull(op:any):any{const input=this;return new "
@@ -3788,6 +3809,8 @@ static int callable_collision(Parser *p, Text key) {
   return has(p->property_keys, key) && has(p->function_keys, key);
 }
 
+#include "collections.h"
+
 static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Numeric receiver = *kind;
   Text n = name(p);
@@ -3896,7 +3919,8 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "noBackupFilesDir") && p->android_context) {
     p->files_used = p->sequence_used = 1;
   }
-  if (!strcmp(n, "toList") && !has(p->extensions, n) && at(p, "(")) {
+  if ((!strcmp(n, "toList") || !strcmp(n, "toMutableList")) && !has(p->extensions, n) &&
+      at(p, "(")) {
     Parser look = *p;
     next(&look);
     Text owner = receiver_type(p, x);
@@ -4580,35 +4604,24 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                "$xs)$total+=$fn($item);return $total;})(%s,%s)",
                x, selector);
   }
-  if (!strcmp(n, "any") && !has(p->extensions, n) &&
+  if (!has(p->extensions, n) && (at(p, "(") || at(p, "{")) &&
       !(local && local->declared_type &&
         lookup(p->source_types, local->declared_type))) {
-    if (at(p, "{") || at(p, "(")) {
-      Text predicate = at(p, "{") ? named_lambda(p, 0, n) : named_arguments(p, n);
-      if (!*predicate) {
-        return fmt(p, "(%s.length!==0)", x);
-      }
-      return fmt(p,
-                 "(($xs:any,$f:any)=>{for(let i=0;i<$xs.length;i++)if($f($xs[i]))"
-                 "return true;return false;})(%s,%s)",
-                 x, predicate);
+    Text terminal = collection_predicate(p, x, n, kind);
+    if (terminal) {
+      return terminal;
+    }
+    if (!strcmp(n, "any") || !strcmp(n, "all") || !strcmp(n, "none")) {
+      Text pred = at(p, "{") ? named_lambda(p, 0, n) : named_arguments(p, n);
+      return fmt(
+          p,
+          "((xs:any,f:any)=>{for(const v of xs)if(%sf(v))return %s;return %s;})(%s,%s)",
+          !strcmp(n, "all") ? "!" : "", !strcmp(n, "any") ? "true" : "false",
+          !strcmp(n, "any") ? "false" : "true", x, *pred ? pred : "(v:any)=>true");
     }
   }
   if (!strcmp(n, "all") && !at(p, "(") && !at(p, "{") && p->android_context) {
     return collection_result(p, &p->map_expressions, fmt(p, "%s%sall", x, dot));
-  }
-  if (!strcmp(n, "all") && (at(p, "(") || at(p, "{")) && !has(p->extensions, n) &&
-      !(local && local->declared_type &&
-        lookup(p->source_types, local->declared_type))) {
-    if (at(p, "{")) {
-      Text predicate = named_lambda(p, 0, n);
-      return fmt(
-          p,
-          "(($xs:any,$f:any)=>{for(let i=0;i<$xs.length;i++)if(!$f($xs[i]))return "
-          "false;return true;})(%s,%s)",
-          x, predicate);
-    }
-    n = "every";
   }
   if ((!strcmp(n, "firstOrNull") || !strcmp(n, "first") || !strcmp(n, "minBy") ||
        !strcmp(n, "minByOrNull") || !strcmp(n, "maxBy") || !strcmp(n, "maxByOrNull")) &&
@@ -4657,7 +4670,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     Text predicate = at(p, "{") ? lambda(p) : arguments(p);
     *kind = INTEGER;
     if (!*predicate) {
-      return fmt(p, "%s.length", x);
+      return fmt(p,
+                 "((xs:any)=>{if(typeof xs.length==='number')return xs.length;let "
+                 "count=0;for(const v of xs)count++;return count;})(%s)",
+                 x);
     }
     p->count_matching = 1;
     return fmt(p, "$countMatching(%s,%s)", x, predicate);
@@ -4697,7 +4713,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     return collection_result(
         p, &p->list_expressions,
         fmt(p,
-            "(($xs:any,$acc:any,$op:any)=>{const $out:any[]=[$acc];"
+            "(($xs:any,$acc:any,$op:any)=>{if(typeof "
+            "$xs.runningFold==='function')return $xs.runningFold($acc,$op);const "
+            "$out:any[]=[$acc];"
             "for(const $item of $xs){$acc=$op($acc,$item);$out.push($acc);}return "
             "$kList($out);})(%s,%s,%s)",
             x, seed, operation));
@@ -4823,18 +4841,6 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     p->map_used = p->group_by = 1;
     return collection_result(p, &p->map_expressions,
                              fmt(p, "$groupBy(%s,%s)", x, lambda(p)));
-  }
-  if (!strcmp(n, "none") && !has(p->extensions, n) && (at(p, "(") || at(p, "{")) &&
-      !(local && local->declared_type &&
-        lookup(p->source_types, local->declared_type))) {
-    Text predicate = at(p, "{") ? named_lambda(p, 0, n) : named_arguments(p, n);
-    if (!*predicate) {
-      return fmt(p, "(%s.length===0)", x);
-    }
-    return fmt(p,
-               "(($xs:any,$f:any)=>{for(const $x of $xs)if($f($x))return false;return "
-               "true;})(%s,%s)",
-               x, predicate);
   }
   if (at(p, "(") && !strcmp(n, "zipWithNext") && !has(p->extensions, n) &&
       !(local && local->declared_type &&
@@ -5272,6 +5278,27 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                  a, x);
     }
   }
+  if (string_receiver(p, x) && !has(p->extensions, n)) {
+    if (!strcmp(n, "replace") || !strcmp(n, "replaceFirst")) {
+      return fmt(p,
+                 "((s:string,old:string,replacement:string)=>{const "
+                 "i=s.indexOf(old);if(i<0)return s;"
+                 "%s})(%s,%s)",
+                 !strcmp(n, "replaceFirst")
+                     ? "return s.slice(0,i)+replacement+s.slice(i+old.length);"
+                     : "if(!old.length)return "
+                       "replacement+s.split('').join(replacement)+(s.length?"
+                       "replacement:'');return s.split(old).join(replacement);",
+                 x, a);
+    }
+    if (!strcmp(n, "removeSurrounding")) {
+      return fmt(
+          p,
+          "((s:string,l:string,r:string=l)=>s.length>=l.length+r.length&&s.startsWith("
+          "l)&&s.endsWith(r)?s.slice(l.length,s.length-r.length):s)(%s,%s)",
+          x, a);
+    }
+  }
   if ((!strcmp(n, "removePrefix") || !strcmp(n, "removeSuffix")) && *a &&
       !has(p->extensions, n) && !lookup(p->method_params, method_key)) {
     int prefix = !strcmp(n, "removePrefix");
@@ -5291,6 +5318,13 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     }
     return item;
   }
+  if ((!strcmp(n, "toShortOrNull") || !strcmp(n, "toByteOrNull")) && !*a &&
+      !has(p->extensions, n)) {
+    int bound = !strcmp(n, "toByteOrNull") ? 128 : 32768;
+    p->decimal = 1;
+    return fmt(p, "((v:any)=>v!==null&&v>=-%d&&v<%d?v:null)($decimal(%s,false))", bound,
+               bound, x);
+  }
   if ((!strcmp(n, "toIntOrNull") || !strcmp(n, "toLongOrNull")) && !*a) {
     p->decimal = 1;
     *kind = !strcmp(n, "toIntOrNull") ? INTEGER : WIDE_INTEGER;
@@ -5301,11 +5335,13 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     p->sequence_used = 1;
     return fmt(p, "$asSequence(%s).iterator()", x);
   }
-  if (!strcmp(n, "sorted") && !*a && !has(p->extensions, n)) {
-    p->equality_used = 1;
-    return collection_result(
-        p, &p->list_expressions,
-        fmt(p, "$kList(%s.slice().sort(($a:any,$b:any)=>$a<$b?-1:$a>$b?1:0))", x));
+  if (!has(p->extensions, n) && !lookup(p->method_params, method_key) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    Text value = collection_method(p, x, n, a);
+    if (value) {
+      return value;
+    }
   }
   if (!strcmp(n, "toMap") && !*a && !has(p->extensions, n) && !map_receiver(p, x)) {
     p->map_used = 1;
@@ -5317,25 +5353,6 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!strcmp(n, "toSet") && !*a) {
     return set_result(p, x);
-  }
-  if (!strcmp(n, "single") && !*a && !has(p->extensions, n) &&
-      !(local && local->declared_type &&
-        lookup(p->source_types, local->declared_type))) {
-    return fmt(p,
-               "(($xs:any)=>{if(!$xs.length)throw "
-               "{$exception:'NoSuchElementException',message:'Empty "
-               "collection'};if($xs.length!==1)throw "
-               "{$exception:'IllegalArgumentException',message:'More than one "
-               "element'};return $xs[0];})(%s)",
-               x);
-  }
-  if (!strcmp(n, "lastOrNull") && !*a && !has(p->extensions, n) &&
-      !(local && local->declared_type &&
-        lookup(p->source_types, local->declared_type))) {
-    return fmt(p, "(($items:any)=>$items.length?$items[$items.length-1]:null)(%s)", x);
-  }
-  if (!strcmp(n, "singleOrNull") && !*a) {
-    return fmt(p, "(($items:any)=>$items.length===1?$items[0]:null)(%s)", x);
   }
   Text local_extension = lookup(p->private_names, n);
   Text candidate =
@@ -5420,13 +5437,6 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "first")) {
     return fmt(p, "%s[0]", x);
   }
-  if (!strcmp(n, "last")) {
-    return fmt(
-        p,
-        "(($xs:any)=>{if(!$xs.length)throw {$exception:'NoSuchElementException'};"
-        "return $xs[$xs.length-1];})(%s)",
-        x);
-  }
   if (!strcmp(n, "minDimension") && !strcmp(dot, ".") && !has(p->extensions, n)) {
     *kind = SINGLE;
     return fmt(p, "(($s:any)=>Math.min($s.width,$s.height))(%s)", x);
@@ -5442,15 +5452,17 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!strcmp(n, "take") || !strcmp(n, "drop") || !strcmp(n, "dropLast")) {
     p->equality_used = 1;
-    Text result =
-        fmt(p,
-            "(($xs:any,$n:number)=>{if($n<0)throw "
-            "{$exception:'IllegalArgumentException'};const result=$xs.slice(%s);return "
-            "typeof result==='string'?result:$kList(result);})(%s,%s)",
-            !strcmp(n, "take")   ? "0,$n"
-            : !strcmp(n, "drop") ? "$n"
-                                 : "0,Math.max(0,$xs.length-$n)",
-            x, a);
+    Text result = fmt(p,
+                      "(($xs:any,$n:number)=>{if($n<0)throw "
+                      "{$exception:'IllegalArgumentException'};if(typeof "
+                      "$xs!=='string'&&!Array.isArray($xs))return $xs.%s($n);const "
+                      "result=$xs.slice(%s);return "
+                      "typeof result==='string'?result:$kList(result);})(%s,%s)",
+                      n,
+                      !strcmp(n, "take")   ? "0,$n"
+                      : !strcmp(n, "drop") ? "$n"
+                                           : "0,Math.max(0,$xs.length-$n)",
+                      x, a);
     if (collection_expression(p->list_expressions, x)) {
       collection_result(p, &p->list_expressions, result);
     }
@@ -5595,9 +5607,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     *kind = SINGLE;
     return fmt(p, receiver ? "Math.fround(%s)" : "Math.fround(Number(%s))", x);
   }
-  if (!strcmp(n, "toDoubleOrNull") && !*a && !has(p->extensions, n)) {
-    *kind = FLOATING;
-    return fmt(
+  if ((!strcmp(n, "toDoubleOrNull") || !strcmp(n, "toFloatOrNull")) && !*a &&
+      !has(p->extensions, n)) {
+    *kind = !strcmp(n, "toFloatOrNull") ? SINGLE : FLOATING;
+    Text parsed = fmt(
         p,
         "(($s:string)=>{const s=$s.replace(/^[\\x00-\\x20]+|[\\x00-\\x20]+$/g,'');"
         "if(/^[+-]?(NaN|Infinity)$/.test(s))return s.endsWith('NaN')?NaN:Number(s);"
@@ -5615,6 +5628,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
         "const value=parseInt(head,16);return sign*(power < "
         "-1022?(value*2**(power+1022))*2**(-1022):value*2**power);})(%s)",
         x);
+    return *kind == SINGLE
+               ? fmt(p, "((v:any)=>v===null?null:Math.fround(v))(%s)", parsed)
+               : parsed;
   }
   if (!strcmp(n, "toDouble")) {
     *kind = FLOATING;
@@ -7469,7 +7485,7 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->count_matching) {
     body = fmt(p,
                "function $countMatching(xs:any,pred:(v:any)=>boolean):number{"
-               "let result=0;for(let i=0;i<xs.length;i++){if(pred(xs[i]))result++;}"
+               "let result=0;for(const v of xs){if(pred(v))result++;}"
                "return result;}\n%s",
                body);
   }
