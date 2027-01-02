@@ -96,6 +96,7 @@ typedef struct {
   int volatile_member, activity_star, activity_receiver, activity_entry, has_main;
   int ranges, sum, receiver, division, group_by, map_used;
   int coerce, substring, narrow, list_init;
+  int real_text, raw_print;
   int number_format, decimal, char_predicate, count_matching, pair, uri, android_uri,
       result;
   Text uri_import, random_import;
@@ -174,7 +175,6 @@ static Text fmt(Parser *p, Text format, ...) {
 
 #include "characters.h"
 #include "decimal.h"
-#include "floats.h"
 #include "random.h"
 
 static void bind_name(Parser *p, Name **list, Text name) {
@@ -1204,6 +1204,7 @@ static const char sequence_support[] =
 #include "android_json.h"
 #include "maps.h"
 #include "number_format.h"
+#include "floats.h"
 #include "equality.h"
 
 /* Keep the result kind with the expression produced by this parser. Distinct
@@ -1711,6 +1712,8 @@ static Text literal(Parser *p, Text t) {
     p->narrow = q.narrow;
     p->list_init = q.list_init;
     p->decimal = q.decimal;
+    p->real_text |= q.real_text;
+    p->raw_print |= q.raw_print;
     p->number_format |= q.number_format;
     p->char_predicate = q.char_predicate;
     p->count_matching = q.count_matching;
@@ -3018,13 +3021,13 @@ static Text primary(Parser *p, Numeric *kind) {
   if (!binding && !strcmp(n, "kotlin")) {
     Parser look = *p;
     if (take(&look, ".") && take(&look, "math") && take(&look, ".") &&
-        (at(&look, "abs") || at(&look, "sqrt"))) {
-      *p = look;
-      if (take(p, "abs")) {
-        return "Math.abs";
+        letter(*look.token)) {
+      Text method = next(&look);
+      Text call = math_call(&look, method, kind);
+      if (call) {
+        *p = look;
+        return call;
       }
-      take(p, "sqrt");
-      return "Math.sqrt";
     }
   }
   if (!binding && !strcmp(n, "kotlin")) {
@@ -3519,8 +3522,21 @@ static Text primary(Parser *p, Numeric *kind) {
                lazy ? "String($lazy())" : "'Required value was null.'", value,
                lazy ? lazy : "null");
   }
-  if (!strcmp(n, "println")) {
-    return "$kPrintln";
+  if (!binding && !has(p->results, n) && at(p, "(") &&
+      (!strcmp(n, "println") || !strcmp(n, "print"))) {
+    need(p, "(");
+    Numeric arg = NON_NUMERIC;
+    Text value = at(p, ")") ? "''" : typed_expr(p, 0, &arg);
+    take(p, ",");
+    need(p, ")");
+    if (arg >= SINGLE) {
+      value = real_text(p, value, arg);
+    }
+    if (!strcmp(n, "print")) {
+      p->raw_print = 1;
+      return fmt(p, "$kWrite($kString(%s),0)", value);
+    }
+    return fmt(p, "$kPrintln(%s)", value);
   }
   if (((!strcmp(n, "List") || !strcmp(n, "MutableList")) &&
        (at(p, "(") || at(p, "<"))) ||
@@ -3679,7 +3695,8 @@ static Text primary(Parser *p, Numeric *kind) {
       !strcmp(n, "emptyArray") || !strcmp(n, "arrayListOf") || !strcmp(n, "arrayOf") ||
       !strcmp(n, "intArrayOf") || !strcmp(n, "longArrayOf") ||
       !strcmp(n, "byteArrayOf") || !strcmp(n, "doubleArrayOf") ||
-      !strcmp(n, "booleanArrayOf")) {
+      !strcmp(n, "shortArrayOf") || !strcmp(n, "floatArrayOf") ||
+      !strcmp(n, "charArrayOf") || !strcmp(n, "booleanArrayOf")) {
     Text element = NULL;
     if (take(p, "<")) {
       element = type(p);
@@ -3718,6 +3735,11 @@ static Text primary(Parser *p, Numeric *kind) {
         associate(p, &p->element_types, result, element);
       }
     }
+    if (strstr(n, "ArrayOf")) {
+      Text item = fmt(p, "%c%.*s", toupper((unsigned char)n[0]),
+                      (int)(strstr(n, "ArrayOf") - n - 1), n + 1);
+      associate(p, &p->element_types, result, item);
+    }
     return result;
   }
   if (!strcmp(n, "maxOf")) {
@@ -3726,16 +3748,10 @@ static Text primary(Parser *p, Numeric *kind) {
   if (!strcmp(n, "minOf")) {
     return "Math.min";
   }
-  static Text const maths[] = {"abs",  "sqrt",  "sin",   "cos",  "tan",   "floor",
-                               "ceil", "exp",   "min",   "max",  "log10", "log2",
-                               "sign", "round", "asin",  "acos", "atan",  "atan2",
-                               "PI",   "E",     "hypot", NULL};
-  for (int i = 0; maths[i]; i++) {
-    if (!binding && !has(p->results, n) && !strcmp(n, maths[i])) {
-      if (!strcmp(n, "PI") || !strcmp(n, "E")) {
-        *kind = FLOATING;
-      }
-      return fmt(p, "Math.%s", n);
+  if (!binding && !has(p->results, n)) {
+    Text call = math_call(p, n, kind);
+    if (call) {
+      return call;
     }
   }
   if (at(p, "{") && !p->newline) {
@@ -5114,6 +5130,23 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (callable_collision(p, method_key)) {
     return fmt(p, "%s%s$call_%s(%s)", x, dot, n, a);
   }
+  if (receiver && !*a && !has(p->extensions, n)) {
+    if (!strcmp(n, "inc") || !strcmp(n, "dec")) {
+      *kind = receiver;
+      Text value = fmt(p, "(%s%s1)", x, !strcmp(n, "inc") ? "+" : "-");
+      if (receiver == SINGLE) {
+        return fmt(p, "Math.fround(%s)", value);
+      }
+      if (receiver == INTEGER) {
+        return fmt(p, "(%s|0)", value);
+      }
+      return value;
+    }
+    if (!strcmp(n, "inv") && receiver <= WIDE_INTEGER) {
+      *kind = receiver;
+      return fmt(p, receiver == INTEGER ? "(~%s)" : "(-(%s)-1)", x);
+    }
+  }
   if (!strcmp(n, "floorMod") && !strcmp(x, "Math") && !local && !has(p->fields, x) &&
       !lookup(p->source_types, x) &&
       (!lookup(p->type_imports, x) ||
@@ -5503,15 +5536,27 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                  "return $v.toString($r);})(%s,%s)",
                  x, a);
     }
+    if (receiver >= SINGLE) {
+      return real_text(p, x, receiver);
+    }
     return fmt(p, "$kString(%s)", x);
   }
-  if (!strcmp(n, "toByte") && !*a && !has(p->extensions, n)) {
+  if ((!strcmp(n, "toByte") || !strcmp(n, "toShort")) && !*a &&
+      !has(p->extensions, n)) {
     *kind = INTEGER;
-    return fmt(p, "((%s<<24)>>24)", x);
-  }
-  if (!strcmp(n, "toShort") && !*a) {
-    *kind = INTEGER;
-    return fmt(p, "((%s<<16)>>16)", x);
+    int byte = !strcmp(n, "toByte");
+    int shift = byte ? 24 : 16;
+    if (receiver) {
+      return fmt(p, "((%s<<%d)>>%d)", x, shift, shift);
+    }
+    /* A String conversion rejects overflow. Only Number receivers truncate. */
+    p->decimal = 1;
+    int bound = byte ? 128 : 32768;
+    return fmt(p,
+               "(($v:string|number)=>{if(typeof $v==='number')return ($v<<%d)>>%d;"
+               "const $n=$decimal($v,false);if($n===null||$n<-%d||$n>=%d)"
+               "throw {$exception:'NumberFormatException'};return $n;})(%s)",
+               shift, shift, bound, bound, x);
   }
   if (!strcmp(n, "isFinite") && !*a && !has(p->extensions, n)) {
     *kind = NON_NUMERIC;
@@ -5548,7 +5593,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!strcmp(n, "toFloat") && !*a) {
     *kind = SINGLE;
-    return fmt(p, "Math.fround(%s)", x);
+    return fmt(p, receiver ? "Math.fround(%s)" : "Math.fround(Number(%s))", x);
   }
   if (!strcmp(n, "toDoubleOrNull") && !*a && !has(p->extensions, n)) {
     *kind = FLOATING;
@@ -7434,11 +7479,23 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->decimal) {
     body = fmt(p, "%s%s", decimal_parser(p), body);
   }
-  /* The JDK character table uses bit 8 for letters or decimal digits,
-   * and bit 2 for decimal digits alone. */
+  if (p->raw_print) {
+    if (!p->compiler_root) {
+      source_error(p->src, p->start, "print requires the compiler root");
+    }
+    body = fmt(p,
+               "import {java_print as $kWrite} from "
+               "\"%s/src/compiler/frontends/java/console.c\";\n%s",
+               p->compiler_root, body);
+  }
+  if (p->real_text) {
+    body = fmt(p, "%s%s", kotlin_real_support, body);
+  }
   if (p->number_format) {
     body = fmt(p, "%s%s", number_format_support, body);
   }
+  /* The JDK character table uses bit 8 for letters or decimal digits,
+   * and bit 2 for decimal digits alone. */
   if (p->char_predicate & 1) {
     body = fmt(p, "%s%s", character_predicate(p, "isLetterOrDigit", 256), body);
   }

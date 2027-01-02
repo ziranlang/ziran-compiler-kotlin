@@ -230,6 +230,8 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.pair |= p.pair;
     shared.count_matching |= p.count_matching;
     shared.decimal |= p.decimal;
+    shared.real_text |= p.real_text;
+    shared.raw_print |= p.raw_print;
     shared.number_format |= p.number_format;
     shared.char_predicate |= p.char_predicate;
     shared.list_init |= p.list_init;
