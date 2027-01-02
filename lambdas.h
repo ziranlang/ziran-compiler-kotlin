@@ -307,7 +307,9 @@ static Text lambda(Parser *p) {
 static Text collection_lambda(Parser *p, Text x, Text method) {
   Text fn = lambda(p);
   if (!strcmp(method, "mapIndexed")) {
-    return fmt(p, "(($xs:any,$fn:any)=>$xs.map(($v:any,$i:number)=>$fn($i,$v)))(%s,%s)",
+    return fmt(p,
+               "(($xs:any,$fn:any)=>$kMapReceiver($xs).map(($v:any,$i:number)=>$fn($i,$"
+               "v)))(%s,%s)",
                x, fn);
   }
   /* Kotlin sortedBy returns a new collection, preserves ties and sorts null first. */

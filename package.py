@@ -23,6 +23,9 @@ RECORD_PROVIDERS = (
     COMPILER / "shared/jvm/library_records.py",
 )
 FIXTURES = (
+    ("kotlin-text-conversions", "tests/TextConversions.kt",
+     lambda p, o: "42\n42\n42\n42\n-128\nnull\nnull\n-2147483648\nnull\n35\nnull\n"
+                  "true\nfalse\n0|-1|-1|3\nabc|def|g\nZX!\n"),
     ("kotlin-lines", "tests/Lines.kt", lambda p, o: "first\n\nraw\\n\n九\nfirst\n"),
     ("kotlin-shared-jvm", "tests/SharedJvm.kt",
      lambda p, o: "true\n2024-03-01\nwaozi.xyz\nandroid.view.View$MeasureSpec\n3\n"),

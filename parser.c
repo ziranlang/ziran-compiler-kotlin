@@ -3553,6 +3553,11 @@ static Text primary(Parser *p, Numeric *kind) {
     if (arg >= SINGLE) {
       value = real_text(p, value, arg);
     }
+    Text type = receiver_type(p, value);
+    if (collection_expression(p->char_arrays, value) ||
+        (type && (!strcmp(type, "$KChars") || !strcmp(type, "CharArray")))) {
+      value = fmt(p, "%s.join('')", value);
+    }
     if (!strcmp(n, "print")) {
       p->raw_print = 1;
       return fmt(p, "$kWrite($kString(%s),0)", value);
@@ -3755,6 +3760,9 @@ static Text primary(Parser *p, Numeric *kind) {
       if (element) {
         associate(p, &p->element_types, result, element);
       }
+    }
+    if (!strcmp(n, "charArrayOf")) {
+      collection_result(p, &p->char_arrays, result);
     }
     if (strstr(n, "ArrayOf")) {
       Text item = fmt(p, "%c%.*s", toupper((unsigned char)n[0]),
@@ -4197,11 +4205,12 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
    * ActivityResultLauncher.launch(value) that have no trailing block. */
   if (!strcmp(n, "chunked") && at(p, "(") && !has(p->extensions, n) &&
       !strcmp(dot, ".")) {
-    p->list_init = 1;
+    p->equality_used = 1;
     return fmt(p,
-               "(($xs:any[],$n:number)=>{if($n<=0)throw "
+               "(($xs:any,$n:number)=>{if($n<=0)throw "
                "{$exception:'IllegalArgumentException'};const $out:any[]=[];for(let "
-               "$i=0;$i<$xs.length;$i+=$n)$out.push($kList($xs.slice($i,$i+$n)));"
+               "$i=0;$i<$xs.length;$i+=$n){const part=$xs.slice($i,$i+$n);"
+               "$out.push(typeof part==='string'?part:$kList(part));}"
                "return $kList($out);})(%s,%s)",
                x, arguments(p));
   }
@@ -5318,17 +5327,42 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     }
     return item;
   }
-  if ((!strcmp(n, "toShortOrNull") || !strcmp(n, "toByteOrNull")) && !*a &&
-      !has(p->extensions, n)) {
-    int bound = !strcmp(n, "toByteOrNull") ? 128 : 32768;
-    p->decimal = 1;
-    return fmt(p, "((v:any)=>v!==null&&v>=-%d&&v<%d?v:null)($decimal(%s,false))", bound,
-               bound, x);
-  }
-  if ((!strcmp(n, "toIntOrNull") || !strcmp(n, "toLongOrNull")) && !*a) {
-    p->decimal = 1;
-    *kind = !strcmp(n, "toIntOrNull") ? INTEGER : WIDE_INTEGER;
-    return fmt(p, "$decimal(%s,%s)", x, *kind == INTEGER ? "false" : "true");
+  if (!has(p->extensions, n) && !lookup(p->method_params, method_key) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    if (*a && !strcmp(n, "startsWith") && string_receiver(p, x)) {
+      return fmt(
+          p,
+          "(($s:string,$prefix:string,$start:any=0,$ignore:boolean=false)=>{"
+          "if(typeof $start==='boolean'){$ignore=$start;$start=0;}"
+          "if($start<0||$start+$prefix.length>$s.length)return false;"
+          "const part=$s.slice($start,$start+$prefix.length);"
+          "return $ignore?part.toLowerCase()===$prefix.toLowerCase():part===$prefix;"
+          "})(%s,%s)",
+          x, a);
+    }
+    int byte = !strcmp(n, "toByte") || !strcmp(n, "toByteOrNull");
+    int narrow = !strcmp(n, "toShort") || !strcmp(n, "toShortOrNull");
+    int wide = !strcmp(n, "toLong") || !strcmp(n, "toLongOrNull");
+    /* Without a radix the throwing overloads also accept numeric receivers. */
+    int nullable = strstr(n, "OrNull") != NULL;
+    if ((*a || nullable) &&
+        (byte || narrow || wide || !strcmp(n, "toInt") || !strcmp(n, "toIntOrNull"))) {
+      p->decimal = 1;
+      *kind = wide ? WIDE_INTEGER : INTEGER;
+      Text result =
+          fmt(p, "$decimal(%s,%s,%s)", x, wide ? "true" : "false", *a ? a : "10");
+      if (byte || narrow) {
+        int bound = byte ? 128 : 32768;
+        result = fmt(p, "((v:any)=>v!==null&&v>=-%d&&v<%d?v:null)(%s)", bound, bound,
+                     result);
+      }
+      return nullable ? result
+                      : fmt(p,
+                            "((v:any)=>{if(v===null)throw "
+                            "{$exception:'NumberFormatException'};return v;})(%s)",
+                            result);
+    }
   }
   if (!strcmp(n, "iterator") && !*a && !has(p->extensions, n) &&
       collection_expression(p->list_expressions, x)) {

@@ -1,0 +1,21 @@
+fun main() {
+    val digits = "2a"
+    println(digits.toByte(16))
+    println(digits.toShort(16))
+    println(digits.toInt(16))
+    println(digits.toLong(16))
+    println("-80".toByteOrNull(16))
+    println("80".toByteOrNull(16))
+    println("8000".toShortOrNull(16))
+    println("-80000000".toIntOrNull(16))
+    println("8000000000000000".toLongOrNull(16))
+    println("+Ｚ".toIntOrNull(36))
+    println("102".toIntOrNull(2))
+    println("abCde".startsWith("cd", 2, true))
+    println("abCde".startsWith("cd", 2, false))
+    println("abca".mapIndexed { i, c -> if (c == 'a') i else -1 }.joinToString("|"))
+    println("abcdefg".chunked(3).joinToString("|"))
+    val letters = charArrayOf('Z', 'X')
+    print(letters)
+    println(charArrayOf('!'))
+}
