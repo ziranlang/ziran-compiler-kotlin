@@ -70,13 +70,10 @@ static const char kotlin_uri_checks[] =
 /* Kotlin's synthetic properties use Java accessors, including the distinction
  * between raw and percent-decoded components. Parsing remains in java.net. */
 static Text uri_support(Parser *p) {
-  Text result = "";
-  for (const char *const *part = jvm_network_sources(); *part; part++) {
-    result = fmt(p, "%s%s\n", result, *part);
-  }
   return fmt(
       p,
-      "%s%sclass $KotlinURI extends $JavaURI{"
+      "import {$JavaURI} from \"%s/src/compiler/shared/jvm/network.ts\";\n%s"
+      "%sclass $KotlinURI extends $JavaURI{"
       "constructor(text:string){super($uriScopedInput(text));$uriCheck(this,text);}"
       "get rawAuthority():any{return this.getRawAuthority();}"
       "get authority():any{return this.getAuthority();}"
@@ -95,5 +92,11 @@ static Text uri_support(Parser *p) {
       "message:'URISyntaxException'};return error;}"
       "function $newURI(text:string):$KotlinURI{try{return new $KotlinURI(text);}"
       "catch(error:any){throw $uriException(error);}}\n",
-      result, kotlin_uri_checks);
+      p->compiler_root,
+      p->android_uri ? fmt(p,
+                           "import {$decodeString,$stringEncoding} from "
+                           "\"%s/src/compiler/shared/jvm/text.ts\";\n",
+                           p->compiler_root)
+                     : "",
+      kotlin_uri_checks);
 }

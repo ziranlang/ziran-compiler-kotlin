@@ -1,4 +1,17 @@
-#include "../../shared/jvm/character_data.h"
+/* The table of the JDK with one record of 44 digits for each range of characters. */
+static const char *character_ranges(Parser *p, const char **end) {
+  size_t length;
+  const char *text = frontend_read_source(
+      p->frontend,
+      fmt(p, "%s/src/compiler/shared/jvm/character_ranges.ts", p->compiler_root),
+      &length);
+  text = strchr(text, '"');
+  *end = text ? strchr(text + 1, '"') : NULL;
+  if (!*end) {
+    source_error(p->src, p->start, "invalid character range data");
+  }
+  return text + 1;
+}
 
 /* Kotlin/JVM Char uses one UTF-16 unit. Pack the JDK range flags into
  * printable nibbles so the image only carries the requested predicate. */
@@ -8,12 +21,12 @@ static Text character_predicate(Parser *p, Text name, unsigned mask) {
   char *bits = source_alloc(p->src->arena, units / 4 + 1);
   memset(bits, 'A', units / 4);
   bits[units / 4] = 0;
-  const char *record = character_data + sizeof("const $charRanges='") - 1;
+  const char *limit, *record = character_ranges(p, &limit);
   unsigned start = 0, flags = 0;
   while (start < units) {
     unsigned end, next_flags;
-    if (record > character_data + sizeof character_data - width ||
-        sscanf(record, "%6x%6x", &end, &next_flags) != 2 || end < start) {
+    if (record + width > limit || sscanf(record, "%6x%6x", &end, &next_flags) != 2 ||
+        end < start) {
       source_error(p->src, p->start, "invalid character range data");
     }
     if (end > units) {

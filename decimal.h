@@ -2,10 +2,10 @@
  * from characters.h, retaining only the zero of each ten-character block. */
 static Text decimal_parser(Parser *p) {
   Text zeros = "";
-  const char *record = character_data + sizeof("const $charRanges='") - 1;
+  const char *limit, *record = character_ranges(p, &limit);
   for (;;) {
     unsigned code, flags, value;
-    if (record > character_data + sizeof character_data - 44 ||
+    if (record + 44 > limit ||
         sscanf(record, "%6x%6x%*4x%8x", &code, &flags, &value) != 3) {
       source_error(p->src, p->start, "invalid decimal character data");
     }
